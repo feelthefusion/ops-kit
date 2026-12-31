@@ -34,10 +34,10 @@ echo "── machine: $(hostname -s) ($(uname -s) $(uname -r))"
 use=$(df -h / 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')
 avail=$(df -h / 2>/dev/null | awk 'NR==2 {print $4}')
 if [ -n "$use" ] && [ "$use" -ge 90 ] 2>/dev/null; then bad "disk ${use}% used (${avail} free)"; else ok "disk ${use}% used (${avail} free)"; fi
-# launchd: jobs whose last exit was non-zero
+# launchd: jobs whose last exit status was non-zero (launchctl list columns: PID  Status  Label)
 if command -v launchctl >/dev/null 2>&1; then
-    exited=$(launchctl list 2>/dev/null | awk 'NR>1 && $1 != "-" && $1 != 0 {print $3" (exit "$1")"}')
-    if [ -n "$exited" ]; then warn "launchd jobs with non-zero exit: $(echo $exited | tr '\n' ' ')"; else ok "launchd: no non-zero exits"; fi
+    exited=$(launchctl list 2>/dev/null | awk 'NR>1 && $2 != 0 && $2 != "-" {print $3" (status "$2")"}' | head -20)
+    if [ -n "$exited" ]; then warn "launchd jobs with non-zero status: $(echo $exited | tr '\n' ' ')"; else ok "launchd: no non-zero exits"; fi
 fi
 # cron
 if command -v crontab >/dev/null 2>&1; then
