@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# ops-doctor — repo + machine health in one view.  Exit 1 if anything needs a fix.
+#   ops-doctor            full check
+#   ops-doctor --repo     only the current repo (used by verify.sh)
+set -u
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+FAIL=0
+bad()  { echo "✗ $*"; FAIL=1; }
+warn() { echo "⚠ $*"; }
+ok()   { echo "✓ $*"; }
+
+REPO="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$REPO" ]; then
+    echo "── repo: $REPO"
+    if [ -f "$REPO/.agents/ops-context.md" ]; then
+        q=$(grep -c '?' "$REPO/.agents/ops-context.md" 2>/dev/null || true)
+        ok ".agents/ops-context.md present (unfilled '?' lines: $q)"
+    else
+        bad ".agents/ops-context.md missing — run ops-init"
+    fi
+    if [ -f "$REPO/verify.sh" ]; then
+        grep -q '>>> ops-kit' "$REPO/verify.sh" && ok "verify.sh has the ops step" || warn "verify.sh has no ops step — re-run ops-init"
+    fi
+    if command -v ops-audit >/dev/null 2>&1; then
+        out=$(ops-audit --repo 2>&1); rc=$?
+        if [ $rc -eq 0 ]; then ok "workflow spend audit clean"; else bad "workflow spend audit: $out"; fi
+    fi
+fi
+
+[ "${1:-}" = "--repo" ] && exit $FAIL
+
+echo "── machine: $(hostname -s) ($(uname -s) $(uname -r))"
+# disk
+use=$(df -h / 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print $5}')
+avail=$(df -h / 2>/dev/null | awk 'NR==2 {print $4}')
+if [ -n "$use" ] && [ "$use" -ge 90 ] 2>/dev/null; then bad "disk ${use}% used (${avail} free)"; else ok "disk ${use}% used (${avail} free)"; fi
+# launchd: jobs whose last exit was non-zero
+if command -v launchctl >/dev/null 2>&1; then
+    exited=$(launchctl list 2>/dev/null | awk 'NR>1 && $1 != "-" && $1 != 0 {print $3" (exit "$1")"}')
+    if [ -n "$exited" ]; then warn "launchd jobs with non-zero exit: $(echo $exited | tr '\n' ' ')"; else ok "launchd: no non-zero exits"; fi
+fi
+# cron
+if command -v crontab >/dev/null 2>&1; then
+    n=$(crontab -l 2>/dev/null | grep -vc '^\s*$\|^#' || true); ok "crontab: $n active line(s)"
+fi
+# cloudflared (tunnel presence; 0 is fine on a host that doesn't route)
+if command -v pgrep >/dev/null 2>&1; then
+    cf=$(pgrep -f cloudflared 2>/dev/null | wc -l | tr -d ' ')
+    [ "$cf" -gt 1 ] && warn "cloudflared: $cf processes (consolidate to one tunnel)" || ok "cloudflared: $cf process(es)"
+fi
+# /tmp leftover from killed jobs
+left=$(find /tmp -maxdepth 1 -type f -size +50M 2>/dev/null | wc -l | tr -d ' ')
+[ "$left" -gt 0 ] && warn "/tmp: $left file(s) >50M (leftovers from killed jobs?)" || ok "/tmp: no big leftovers"
+# Hermes cron failures
+JOBS="$HOME/.hermes/cron/jobs.json"
+if [ -f "$JOBS" ]; then
+    python3 - "$JOBS" <<'PY' || FAIL=1
+import json, sys
+d = json.load(open(sys.argv[1]))
+jobs = d if isinstance(d, list) else d.get("jobs", d)
+bad = []
+for j in (jobs if isinstance(jobs, list) else jobs.values()):
+    if not isinstance(j, dict): continue
+    if j.get("last_status") == "error" or (j.get("failure_streak") or 0) > 0:
+        bad.append("%s (streak %s)" % (j.get("name", j.get("id", "?")), j.get("failure_streak", "?")))
+if bad:
+    print("✗ hermes cron failing: " + ", ".join(bad)); sys.exit(1)
+print("✓ hermes cron: no failing jobs")
+PY
+fi
+
+[ $FAIL -eq 0 ] && echo "── ops-doctor: OK" || echo "── ops-doctor: FIX THE ✗ ABOVE"
+exit $FAIL

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Ops Kit watchdog template — copy to ~/Library/LaunchAgents/com.<you>.<name>.plist
+     (or /Library/LaunchDaemons/ for a system job), replace the placeholders, then:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.<you>.<name>.plist
+     RunAtLoad + KeepAlive = it comes back after crash/reboot with no timers.
+     The script should alert only on a state change (quiet when healthy). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>            <string>com.example.watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/example/.local/bin/watchdog.sh</string>
+  </array>
+  <key>RunAtLoad</key>         <true/>
+  <key>KeepAlive</key>         <true/>
+  <key>StartInterval</key>     <integer>300</integer>  <!-- every 5 min -->
+  <key>StandardOutPath</key>   <string>/Users/example/.local/state/watchdog.log</string>
+  <key>StandardErrorPath</key> <string>/Users/example/.local/state/watchdog.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key> <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>HOME</key> <string>/Users/example</string>
+  </dict>
+</dict>
+</plist>

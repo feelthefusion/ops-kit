@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""ops-audit — GitHub Actions spend guard.
+
+Every private-repo workflow job must run on the self-hosted runner through the variable pattern
+`runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}` (so unenrolling the repo falls
+back to hosted). A job with a bare `runs-on: ubuntu-latest` bills GitHub-hosted minutes and can
+exhaust the allowance.
+
+  ops-audit            scan every private repo of the org (needs gh)
+  ops-audit --repo     scan the current git repo only (used by verify.sh)
+
+Exit 1 if any non-compliant job is found.
+"""
+import base64, json, os, subprocess, sys
+
+def gh(*args):
+    r = subprocess.run(["gh"] + list(args), capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+def scan(repo):
+    """return list of (workflow_file, job, runs_on) that are hosted-only"""
+    t = gh("api", "repos/%s/contents/.github/workflows" % repo)
+    try:
+        files = json.loads(t or "[]")
+    except Exception:
+        return []
+    out = []
+    for f in files:
+        if not f["name"].endswith((".yml", ".yaml")):
+            continue
+        d = json.loads(gh("api", "repos/%s/contents/%s" % (repo, f["path"])) or "{}")
+        if "content" not in d:
+            continue
+        txt = base64.b64decode(d["content"]).decode(errors="ignore")
+        cur = ""
+        for line in txt.splitlines():
+            if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+                cur = line.strip()[:-1]
+            s = line.strip()
+            if s.startswith("runs-on:") and "CI_RUNS_ON" not in s:
+                out.append((f["name"], cur, s[len("runs-on:"):].strip()))
+    return out
+
+def main():
+    repo_only = "--repo" in sys.argv
+    if repo_only:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+        m = url.replace("git@github.com:", "").replace("https://github.com/", "").removesuffix(".git")
+        if "/" not in m:
+            print("ops-audit: not a GitHub repo"); sys.exit(0)
+        repos = [m]
+    else:
+        d = json.loads(gh("repo", "list", "--limit", "100", "--json", "name,isPrivate") or "[]")
+        org = "feelthefusion"
+        repos = ["%s/%s" % (org, r["name"]) for r in d if r.get("isPrivate")]
+    bad = 0
+    for r in repos:
+        for wf, job, ro in scan(r):
+            print("✗ %s %s :: %s — %s (use the CI_RUNS_ON pattern)" % (r, wf, job, ro))
+            bad += 1
+    if bad:
+        print("ops-audit: %d hosted-only job(s)" % bad)
+        sys.exit(1)
+    print("ops-audit: clean (%d repo(s), all workflows self-hosted or fallback-safe)" % len(repos))
+
+if __name__ == "__main__":
+    main()

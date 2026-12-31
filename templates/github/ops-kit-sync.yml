@@ -1,0 +1,53 @@
+name: Ops Kit Sync
+
+# Managed by Ops Kit (ops-init writes this file — edit the kit, not this copy).
+# Receives the kit's `repository_dispatch` webhook whenever the kit changes, re-applies the
+# kit's managed files with the LATEST kit, and opens (or refreshes) one PR. Nothing scheduled.
+
+on:
+  repository_dispatch:
+    types: [ops-kit-push]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ops-kit-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}  # mac-ci: Mac VM runners when CI_RUNS_ON is set, else GitHub-hosted
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: fetch the latest Ops Kit
+        env:
+          KIT_REPO: __KIT_REPO__
+        run: git clone --depth 1 "https://github.com/$KIT_REPO" "$HOME/.ops-kit"
+
+      - name: re-run ops-init (same script as ops-init)
+        run: bash "$HOME/.ops-kit/install/init-project.sh"
+
+      - name: open or refresh the sync PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIT_REPO: __KIT_REPO__
+        run: |
+          if [ -z "$(git status --porcelain | grep -v '.agents/.ops-kit-version')" ]; then
+            echo "already current"; exit 0
+          fi
+          b="ops-kit/sync"
+          git checkout -B "$b"
+          git add -A
+          git -c user.email=actions@github.com -c user.name="ops-kit sync" commit -m "ops-kit: auto-sync from kit update"
+          git push --force origin "$b"
+          gh pr create --head "$b" --base main \
+            --title "ops-kit: auto-sync from kit update" \
+            --body "Auto-synced by a push to [$KIT_REPO](https://github.com/$KIT_REPO). Review the diff; merge to apply." \
+            >/dev/null 2>&1 || gh pr edit "$b" --body "Auto-synced by a push to [$KIT_REPO](https://github.com/$KIT_REPO)." >/dev/null 2>&1 || true

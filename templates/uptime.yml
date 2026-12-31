@@ -1,0 +1,26 @@
+name: Uptime
+
+# Ops Kit template — copy to .github/workflows/uptime.yml and set URL below.
+# Runs on the self-hosted runner (free minutes); falls back to ubuntu-latest if CI_RUNS_ON is unset.
+
+on:
+  schedule:
+    - cron: "0 * * * *"   # hourly
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}  # mac-ci: Mac VM runners when CI_RUNS_ON is set, else GitHub-hosted
+    steps:
+      - name: Check the site answers
+        env:
+          URL: "https://example.com/"
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" -m 25 "$URL")
+          echo "$URL -> $code"
+          case "$code" in
+            2*|3*|401) echo "alive" ;;
+            *) echo "::error::$URL answered $code"; exit 1 ;;
+          esac

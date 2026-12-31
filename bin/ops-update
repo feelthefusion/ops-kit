@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# ops-update — pull the Ops Kit and refresh what is linked to it.
+set -euo pipefail
+SELF="${BASH_SOURCE[0]}"; while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
+KIT_ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+echo "▶ Ops Kit at $KIT_ROOT"
+if [ "$(git -C "$KIT_ROOT" rev-parse --is-inside-work-tree 2>/dev/null || echo no)" = yes ]; then
+    git -C "$KIT_ROOT" pull --ff-only --quiet || echo "  ⚠ git pull failed (offline or local changes) — using local copy"
+fi
+export KIT_NO_PULL=1
+if [ -d "$HOME/.claude" ]; then bash "$KIT_ROOT/install/install.sh"; fi
+if [ -d "$HOME/.hermes" ]; then bash "$KIT_ROOT/install/hermes.sh"; fi
+echo "✓ ops-update done — now: $(git -C "$KIT_ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')"
